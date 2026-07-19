@@ -49,6 +49,9 @@ public:
 		auto future = packaged_task->get_future();
 		{
 			std::unique_lock<std::mutex> lock(queue_mutex);
+			if (shutdown_called) {
+				throw std::runtime_error("threadpool is shutdown");
+			}
 			tasks.emplace([packaged_task]() {
 				(*packaged_task)();
 				});
@@ -58,14 +61,14 @@ public:
 	}
 	
 	void shutdown() {
-		if (shutdown_called) {
+		if (shutdown_called.exchange(true)) {
 			return;
 		}
 		{
 			std::unique_lock<std::mutex> lock(queue_mutex);
-			stop = true;
-			shutdown_called = true;
+			
 		}
+		stop = true;
 		conditions.notify_all();
 		for (std::thread& worker : workers) {
 			if (worker.joinable()) {
