@@ -49,26 +49,30 @@ public:
 		auto future = packaged_task->get_future();
 		{
 			std::unique_lock<std::mutex> lock(queue_mutex);
-			if (shutdown_called) {
+			if (shutdown_called.load(std::memory_order_acquire)) {
 				throw std::runtime_error("threadpool is shutdown");
 			}
+			if (stop.load(std::memory_order_acquire)) {
+				throw std::runtime_error("threadpool is stopping");
+			}
+
 			tasks.emplace([packaged_task]() {
 				(*packaged_task)();
 				});
+
+			conditions.notify_one();
 		}
-		conditions.notify_one();
 		return future;
 	}
 	
 	void shutdown() {
-		if (shutdown_called.exchange(true)) {
+		if (shutdown_called.exchange(true, std::memory_order_acq_rel)) {
 			return;
 		}
 		{
 			std::unique_lock<std::mutex> lock(queue_mutex);
-			
+			stop.store(true, std::memory_order_release);
 		}
-		stop = true;
 		conditions.notify_all();
 		for (std::thread& worker : workers) {
 			if (worker.joinable()) {
